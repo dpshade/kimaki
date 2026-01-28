@@ -446,6 +446,23 @@ export function getChannelDirectory(channelId: string): {
   }
 }
 
+/**
+ * Get all unique project directories registered with this bot.
+ * Used by MCP server to list available projects.
+ */
+export function getAllProjectDirectories(appId?: string): string[] {
+  const db = getDatabase()
+  const query = appId
+    ? 'SELECT DISTINCT directory FROM channel_directories WHERE app_id = ? AND channel_type = ?'
+    : 'SELECT DISTINCT directory FROM channel_directories WHERE channel_type = ?'
+
+  const rows = appId
+    ? (db.prepare(query).all(appId, 'text') as { directory: string }[])
+    : (db.prepare(query).all('text') as { directory: string }[])
+
+  return rows.map((r) => r.directory)
+}
+
 export function closeDatabase(): void {
   if (db) {
     db.close()

@@ -1,6 +1,9 @@
 {
   "name": "root",
   "private": true,
+  "pnpm": {
+    "onlyBuiltDependencies": ["better-sqlite3"]
+  },
   "scripts": {
     "test": "NODE_ENV=test pnpm --filter discord run vitest",
     "dev": "pnpm --filter kimaki dev",

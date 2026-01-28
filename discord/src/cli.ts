@@ -1759,5 +1759,183 @@ cli
     },
   )
 
+cli
+  .command('mcp', 'Start MCP server (exposes all registered projects)')
+  .option('-p, --port <port>', 'Run HTTP server on specified port (default: stdio transport)')
+  .option('--host <host>', 'HTTP server host (default: 127.0.0.1)')
+  .option('--tunnel', 'Expose via Cloudflare Tunnel (requires cloudflared installed)')
+  .option('--show-token', 'Display the MCP authentication token')
+  .option('--show-config', 'Display the MCP client configuration JSON')
+  .action(
+    async (options: {
+      port?: string
+      host?: string
+      tunnel?: boolean
+      showToken?: boolean
+      showConfig?: boolean
+    }) => {
+      const { startMcpServer, getOrCreateMcpToken } = await import('./mcp-server.js')
+
+      if (options.showToken) {
+        const token = getOrCreateMcpToken()
+        console.log(token)
+        process.exit(0)
+      }
+
+      if (options.showConfig) {
+        const port = options.port ? parseInt(options.port, 10) : undefined
+        const host = options.host || '127.0.0.1'
+
+        if (port) {
+          const token = getOrCreateMcpToken()
+          const config = {
+            mcpServers: {
+              kimaki: {
+                url: `http://${host}:${port}/mcp`,
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                },
+              },
+            },
+          }
+          console.log(JSON.stringify(config, null, 2))
+        } else {
+          const config = {
+            mcpServers: {
+              kimaki: {
+                command: 'npx',
+                args: ['-y', 'kimaki', 'mcp'],
+              },
+            },
+          }
+          console.log(JSON.stringify(config, null, 2))
+        }
+        process.exit(0)
+      }
+
+      const port = options.port ? parseInt(options.port, 10) : options.tunnel ? 18765 : undefined
+
+      if (options.tunnel) {
+        const tunnelPort = port || 18765
+        const token = getOrCreateMcpToken()
+
+        const isWindows = process.platform === 'win32'
+        const cloudflaredCheck = isWindows
+          ? spawnSync('where', ['cloudflared'], { encoding: 'utf-8', shell: true })
+          : spawnSync('which', ['cloudflared'], { encoding: 'utf-8' })
+        if (cloudflaredCheck.status !== 0) {
+          log.error(
+            'cloudflared not found. Install it first:\n\n' +
+              '  macOS:   brew install cloudflared\n' +
+              '  Linux:   https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/\n' +
+              '  Windows: winget install --id Cloudflare.cloudflared',
+          )
+          process.exit(1)
+        }
+
+        note(
+          `Starting MCP server with Cloudflare Tunnel...\n\n` +
+            `Local port: ${tunnelPort}\n` +
+            `The tunnel URL will appear below once cloudflared connects.\n\n` +
+            `Token: ${token.slice(0, 8)}...${token.slice(-8)}`,
+          'MCP Tunnel',
+        )
+
+        const { startMcpHttpServer } = await import('./mcp-server.js')
+        await startMcpHttpServer({ port: tunnelPort, host: '127.0.0.1' })
+
+        const tunnelProc = spawn(
+          'cloudflared',
+          ['tunnel', '--url', `http://127.0.0.1:${tunnelPort}`, '--no-autoupdate'],
+          { stdio: ['ignore', 'pipe', 'pipe'] },
+        )
+
+        let tunnelUrl: string | null = null
+
+        const handleOutput = (data: Buffer) => {
+          const text = data.toString()
+          const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/)
+          if (match && !tunnelUrl) {
+            tunnelUrl = match[0]
+            const tunnelConfig = {
+              mcpServers: {
+                kimaki: {
+                  url: `${tunnelUrl}/mcp`,
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                  },
+                },
+              },
+            }
+            note(
+              `Tunnel URL: ${tunnelUrl}/mcp\n\n` +
+                `Add to your MCP client config:\n${JSON.stringify(tunnelConfig, null, 2)}`,
+              'MCP Tunnel Ready',
+            )
+          }
+        }
+
+        tunnelProc.stdout?.on('data', handleOutput)
+        tunnelProc.stderr?.on('data', handleOutput)
+
+        tunnelProc.on('error', (err) => {
+          log.error(`Tunnel error: ${err.message}`)
+        })
+
+        tunnelProc.on('exit', (code) => {
+          log.warn(`Tunnel process exited with code ${code}`)
+          process.exit(code || 1)
+        })
+
+        process.on('SIGINT', () => {
+          tunnelProc.kill()
+          process.exit(0)
+        })
+        process.on('SIGTERM', () => {
+          tunnelProc.kill()
+          process.exit(0)
+        })
+
+        return
+      }
+
+      if (port) {
+        const token = getOrCreateMcpToken()
+        const host = options.host || '127.0.0.1'
+        const httpConfig = {
+          mcpServers: {
+            kimaki: {
+              url: `http://${host}:${port}/mcp`,
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
+            },
+          },
+        }
+        note(
+          `Starting MCP HTTP server on ${host}:${port}\n\nEndpoint: http://${host}:${port}/mcp\nHealth: http://${host}:${port}/health\n\nAdd to your MCP client config:\n${JSON.stringify(httpConfig, null, 2)}`,
+          'MCP Server',
+        )
+      } else {
+        const stdioConfig = {
+          mcpServers: {
+            kimaki: {
+              command: 'npx',
+              args: ['-y', 'kimaki', 'mcp'],
+            },
+          },
+        }
+        console.error('MCP Server starting (stdio transport)')
+        console.error('Add to your MCP client config:')
+        console.error(JSON.stringify(stdioConfig, null, 2))
+      }
+
+      await startMcpServer({
+        port,
+        host: options.host,
+      } as any)
+    },
+  )
+
 cli.help()
 cli.parse()

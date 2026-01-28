@@ -304,6 +304,103 @@ Use `--notify-only` for notifications that don't need immediate AI response (e.g
 
 **Graceful Restart** - Send `SIGUSR2` to restart the bot with new code without losing connections.
 
+## MCP Server
+
+Kimaki exposes OpenCode capabilities via [Model Context Protocol (MCP)](https://modelcontextprotocol.io), allowing any MCP-compatible client (Manus AI, Claude Desktop, Cursor, etc.) to interact with the same OpenCode sessions.
+
+The MCP server is **project-agnostic** - it exposes ALL registered projects, not just one. Use `list_projects` to see available projects, then pass the directory path to other tools.
+
+### Start MCP Server
+
+```bash
+# Start MCP server (stdio transport for local clients)
+npx -y kimaki mcp
+
+# Start MCP HTTP server (for remote clients on same network)
+npx -y kimaki mcp --port 8080
+
+# Expose securely to the internet via Cloudflare Tunnel
+npx -y kimaki mcp --tunnel
+
+# Show the client config JSON (copy-paste into your MCP client)
+npx -y kimaki mcp --show-config
+npx -y kimaki mcp --show-config --port 8080  # for HTTP mode
+
+# Show the authentication token
+npx -y kimaki mcp --show-token
+```
+
+When starting the server, the config JSON is automatically printed so you can copy it directly into your MCP client configuration.
+
+### Remote Exposure (Cloud MCP Clients)
+
+For cloud-based MCP clients like Manus AI that need to reach your local machine, use Cloudflare Tunnel:
+
+```bash
+# One command - handles TLS, no port forwarding needed
+npx -y kimaki mcp --tunnel
+```
+
+This:
+1. Starts the MCP HTTP server on localhost:18765
+2. Creates a Cloudflare quick tunnel with a public HTTPS URL
+3. Prints the config JSON with the tunnel URL
+
+The tunnel URL changes each restart. For a persistent URL, set up a [named tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/).
+
+**Requirements:**
+- Install `cloudflared`: `brew install cloudflared` (macOS) or see [downloads](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+- No Cloudflare account needed for quick tunnels
+
+**Security:** Even with the public URL, requests require the bearer token for authentication. The token is auto-generated and stored locally.
+
+### Authentication
+
+HTTP mode requires bearer token authentication:
+- Token is auto-generated and stored in `~/.kimaki/mcp-token`
+- Or set via `KIMAKI_MCP_TOKEN` environment variable
+- Pass via `Authorization: Bearer <token>` header
+
+### MCP Client Configuration
+
+**For Claude Desktop (stdio):**
+
+```json
+{
+  "mcpServers": {
+    "kimaki": {
+      "command": "npx",
+      "args": ["-y", "kimaki", "mcp"]
+    }
+  }
+}
+```
+
+**For Local Network Clients (HTTP):**
+
+1. Start the HTTP server: `npx -y kimaki mcp --port 8080`
+2. Configure your client with the printed JSON
+
+**For Cloud/Remote Clients (Tunnel):**
+
+1. Start with tunnel: `npx -y kimaki mcp --tunnel`
+2. Copy the printed config JSON (includes tunnel URL and auth token)
+
+### Available MCP Tools
+
+| Tool | Description |
+|------|-------------|
+| `list_projects` | List all registered project directories |
+| `create_session` | Start a new OpenCode session with an initial task |
+| `send_message` | Send a message to an existing session |
+| `list_sessions` | List all sessions for a project |
+| `read_session` | Read messages from a session |
+| `abort_session` | Stop an in-progress session |
+| `search_files` | Search for files in a project |
+| `get_models` | List available AI models for a project |
+
+The MCP server shares the same OpenCode server instances as the Discord bot, so you can use both interfaces on the same projects.
+
 ## Model & Agent Configuration
 
 Set the AI model in your project's `opencode.json`:
